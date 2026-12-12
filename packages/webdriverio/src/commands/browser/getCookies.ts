@@ -57,25 +57,28 @@ export async function getCookies(
 
     const cookieFilter = getCookieFilter(filter)
 
-    let url: URL
-    try {
-        url = new URL(await this.getUrl())
-        if (url.origin === 'null') {
+    const explicitPartition = sourceOrigin === null || !!sourceOrigin
+    if (!explicitPartition) {
+        try {
+            const url = new URL(await this.getUrl())
+            if (url.origin === 'null') {
+                return getCookiesClassic.call(this, filter)
+            }
+            sourceOrigin = url.origin
+        } catch {
             return getCookiesClassic.call(this, filter)
         }
-    } catch {
-        return getCookiesClassic.call(this, filter)
     }
 
-    // In some cases, the forced origin in BiDi does not allow to find back the cookies, so by using null we can bypass the partition and filter by name only.
-    const params: remote.StorageGetCookiesParameters = sourceOrigin === null
-        ? {}
-        : {
+    // null intentionally omits the storage partition, regardless of the current page.
+    const params: remote.StorageGetCookiesParameters = typeof sourceOrigin === 'string'
+        ? {
             partition: {
                 type: 'storageKey',
-                sourceOrigin: sourceOrigin || url.origin
+                sourceOrigin
             }
         }
+        : {}
 
     if (typeof cookieFilter !== 'undefined') {
         params.filter = cookieFilter
@@ -85,7 +88,7 @@ export async function getCookies(
         const { cookies } = await this.storageGetCookies(params)
 
         // Fallback to classic if BiDi returns empty (common in hybrid/guest modes)
-        if (cookies.length === 0) {
+        if (cookies.length === 0 && !explicitPartition) {
             log.debug('BiDi getCookies returned empty, falling back to classic')
             return getCookiesClassic.call(this, filter)
         }
@@ -97,6 +100,9 @@ export async function getCookies(
                 : cookie.value.value,
         }))
     } catch (err) {
+        if (explicitPartition) {
+            throw err
+        }
         log.warn(`BiDi getCookies failed, falling back to classic: ${(err as Error).message}`)
         return getCookiesClassic.call(this, filter)
     }

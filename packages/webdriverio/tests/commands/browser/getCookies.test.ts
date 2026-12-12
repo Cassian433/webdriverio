@@ -148,6 +148,64 @@ describe('getCookies', () => {
             storageGetCookies.mockClear()
         })
 
+        describe.each([
+            { description: 'no filter', filter: undefined },
+            { description: 'a string filter', filter: 'cookie' },
+            { description: 'a single-name array', filter: ['cookie'] },
+            { description: 'an object filter', filter: { name: 'cookie' } }
+        ])('with $description', ({ filter }) => {
+            it.each(['https://other.example', null])('should read an explicit partition on about:blank (%s)', async (sourceOrigin) => {
+                vi.mocked(browser.getUrl).mockResolvedValue('about:blank')
+                const getAllCookies = vi.spyOn(browser, 'getAllCookies')
+                getAllCookies.mockClear()
+                try {
+                    const cookies = await browser.getCookies(filter, sourceOrigin)
+                    expect(cookies).toEqual([{ name: 'cookie', value: 'hello world' }])
+                    expect(storageGetCookies).toBeCalledWith({
+                        ...(sourceOrigin === null ? {} : { partition: { type: 'storageKey', sourceOrigin } }),
+                        ...(filter === undefined ? {} : { filter: { name: 'cookie' } })
+                    })
+                    expect(getAllCookies).not.toBeCalled()
+                } finally {
+                    vi.mocked(browser.getUrl).mockResolvedValue('https://webdriver.io')
+                }
+            })
+        })
+
+        it.each(['https://other.example', null])('should keep an empty explicit partition (%s)', async (sourceOrigin) => {
+            storageGetCookies.mockResolvedValueOnce({ cookies: [] })
+            const getAllCookies = vi.spyOn(browser, 'getAllCookies')
+            getAllCookies.mockClear()
+            expect(await browser.getCookies(undefined, sourceOrigin)).toEqual([])
+            expect(getAllCookies).not.toBeCalled()
+        })
+
+        it.each(['https://other.example', null])('should propagate an explicit partition error (%s)', async (sourceOrigin) => {
+            storageGetCookies.mockRejectedValueOnce(new Error('no such storage partition'))
+            const getAllCookies = vi.spyOn(browser, 'getAllCookies')
+            getAllCookies.mockClear()
+            await expect(browser.getCookies(undefined, sourceOrigin)).rejects.toThrow('no such storage partition')
+            expect(getAllCookies).not.toBeCalled()
+        })
+
+        it('should keep the Classic fallback for an implicit empty partition', async () => {
+            storageGetCookies.mockResolvedValueOnce({ cookies: [] })
+            const getAllCookies = vi.spyOn(browser, 'getAllCookies')
+            getAllCookies.mockClear()
+            const cookies = await browser.getCookies()
+            expect(getAllCookies).toHaveBeenCalledOnce()
+            expect(cookies).toHaveLength(3)
+        })
+
+        it('should keep multiple-name arrays on the Classic path', async () => {
+            const getAllCookies = vi.spyOn(browser, 'getAllCookies')
+            getAllCookies.mockClear()
+            const cookies = await browser.getCookies(['cookie1', 'cookie3'], 'https://other.example')
+            expect(cookies.map((cookie) => cookie.name)).toEqual(['cookie1', 'cookie3'])
+            expect(getAllCookies).toHaveBeenCalledOnce()
+            expect(storageGetCookies).not.toBeCalled()
+        })
+
         it('should return all cookies', async () => {
             const cookies = await browser.getCookies()
             expect(storageGetCookies).toBeCalledTimes(1)
